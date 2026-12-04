@@ -1,0 +1,91 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: miniproject-app
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          cd app
+          pip install -r requirements.txt
+
+      - name: Lint with flake8
+        run: |
+          cd app
+          flake8 . --max-line-length=120
+
+      - name: Run unit tests
+        run: |
+          cd app
+          pytest -v
+
+      - name: Build Docker image
+        run: |
+          docker build -t ${{ env.IMAGE_NAME }}:${{ github.run_number }} \
+            --build-arg APP_VERSION=${{ github.run_number }} .
+
+      - name: Validate Kubernetes & monitoring manifests
+        run: |
+          pip install pyyaml
+          python3 - <<'EOF'
+          import glob
+          import yaml
+
+          files = glob.glob("k8s/*.yaml") + glob.glob("monitoring/**/*.yaml", recursive=True)
+          for f in files:
+              with open(f) as fh:
+                  docs = list(yaml.safe_load_all(fh))
+              assert docs, f"{f} is empty"
+              print(f"OK: {f} ({len(docs)} doc(s))")
+          EOF
+
+      - name: Save image as artifact
+        run: |
+          docker save ${{ env.IMAGE_NAME }}:${{ github.run_number }} -o image.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: image.tar
+          retention-days: 3
+
+  deploy:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+
+      - name: Load image
+        run: docker load -i image.tar
+
+      - name: Deploy (placeholder)
+        run: |
+          echo "GitHub-hosted runners have no access to a local kind"
+          echo "cluster, so this stage stands in for a real deploy step."
+          echo "In this project, deployment to the kind cluster is done"
+          echo "by the Jenkinsfile pipeline, which runs where the"
+          echo "cluster actually lives (see README)."
+          echo "To deploy for real from GitHub Actions, you'd either:"
+          echo "  - register a self-hosted runner on the machine running"
+          echo "    the kind cluster, or"
+          echo "  - push the image to a registry (Docker Hub/GHCR) and"
+          echo "    have a runner with cluster access pull + kubectl apply."
